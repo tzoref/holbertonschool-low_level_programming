@@ -11,4 +11,6 @@ int _sqrt_recursion(int n);
 int find_root(int n, int candidate);
 int is_prime_number(int n);
 int search_divisors(int n, int i);
+int is_palindrome(char *s);
+int check_palindrome(char *s, int left, int right);
 #endif
