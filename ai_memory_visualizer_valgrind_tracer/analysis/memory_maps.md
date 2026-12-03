@@ -1,213 +1,82 @@
-# Task 0 — AI Memory Visualizer
+# Memory Maps – Task 0
 
-## 1. stack_example.c
+Runtime values and addresses are from my own normal execution, without Valgrind.
 
-### Execution
+## 1. Stack Example (`stack_example.c`)
 
-Compiled and executed successfully using `make stack_example`
-and `./stack_example`.
+`main()` calls `walk_stack(0, 3)`. Each recursive invocation creates a separate stack frame with its own parameters and `marker`.
 
-### Memory map: recursive stack frames
+### Memory map at maximum recursive depth
 
-Active stack frames at maximum recursion depth, ordered from
-newest to oldest, between calls to `dump_frame()`:
+| Active frame | depth | marker | Address of marker |
+|---|---:|---:|---|
+| `dump_frame("enter", 3)` | 3 | — | — |
+| `walk_stack(3, 3)` | 3 | 30 | `0x7fffbd086ff4` |
+| `walk_stack(2, 3)` | 2 | 20 | `0x7fffbd087024` |
+| `walk_stack(1, 3)` | 1 | 10 | `0x7fffbd087054` |
+| `walk_stack(0, 3)` | 0 | 0 | `0x7fffbd087084` |
+| `main()` | — | — | — |
 
-| Function | depth | max_depth | marker | Address of marker |
-|---|---:|---:|---:|---|
-| walk_stack | 3 | 3 | 30 | 0x7fffbd086ff4 |
-| walk_stack | 2 | 3 | 20 | 0x7fffbd087024 |
-| walk_stack | 1 | 3 | 10 | 0x7fffbd087054 |
-| walk_stack | 0 | 3 | 0 | 0x7fffbd087084 |
-| main | — | — | — | — |
+Four `walk_stack()` frames are active, but only one `dump_frame()` frame is active.
 
-Successive marker addresses decrease by 48 bytes, indicating
-downward stack growth in this execution.
+The decreasing addresses during recursive descent demonstrate downward stack growth in my execution. The marker values appear in the order 0, 10, 20, 30 during descent and 30, 20, 10, 0 during unwinding.
 
-### Memory map: stack growth and unwinding
+Each `dump_frame()` creates stack variables `local_int` (100–103), `local_buf` ("A"–"D") and `p_local`, which holds the address of `local_int`.
 
-Active walk_stack frames at each stage, excluding temporary
-calls to dump_frame():
+### Lifetimes
 
-| Phase | depth | Active marker values (newest to oldest) |
-|---|---:|---|
-| Entry | 0 | 0 |
-| Entry | 1 | 10, 0 |
-| Entry | 2 | 20, 10, 0 |
-| Entry | 3 | 30, 20, 10, 0 |
-| Exit | 3 | 30, 20, 10, 0 |
-| Exit | 2 | 20, 10, 0 |
-| Exit | 1 | 10, 0 |
-| Exit | 0 | 0 |
-| Return to main | — | None |
+- Each `walk_stack()` invocation retains its own `marker` until it returns.
+- Each `dump_frame()` invocation creates new local objects whose lifetimes end when it returns.
+- The string literals `"enter"` and `"exit"` have static storage duration and persist throughout program execution.
 
-Observed sequence of marker values:
+Enter and exit dumps at each depth reuse addresses in my execution, but contain distinct objects with separate lifetimes.
 
-    Entry: 0, 10, 20, 30
-    Exit:  30, 20, 10, 0
+### AI critique
 
-Each returning invocation releases its own stack frame.
-The earlier frames retain their original marker values
-and addresses until their respective calls return.
+Claude incorrectly placed the return of `walk_stack(3, 3)` after its first marker print, before the subsequent exit dump and second marker print.
 
-### Memory map: dump_frame()
+After correcting the sequence, Claude still listed the enter-dump locals as live during the first marker print. I challenged this: `dump_frame()` has already returned, ending its local objects' lifetimes, while `marker` remains valid. Claude corrected its map.
 
-Each invocation of `walk_stack()` calls `dump_frame()` twice:
-once before evaluating the recursive condition and once after
-any recursive call has returned.
+## 2. Aliasing Example (`aliasing_example.c`)
 
-| depth | local_int | Address of local_int | Address of local_buf | local_buf[0] |
-|---:|---:|---|---|---|
-| 0 | 100 | 0x7fffbd087034 | 0x7fffbd087040 | A |
-| 1 | 101 | 0x7fffbd087004 | 0x7fffbd087010 | B |
-| 2 | 102 | 0x7fffbd086fd4 | 0x7fffbd086fe0 | C |
-| 3 | 103 | 0x7fffbd086fa4 | 0x7fffbd086fb0 | D |
+`make_numbers(5)` allocates 20 bytes on the heap and populates five integers. Its local stack variables `n`, `i` and `arr` cease to exist upon return, but the heap allocation survives. Responsibility for freeing it passes to `main()`.
 
-### Findings
+Line 34 (`b = a`) creates two pointers to one allocation.
 
-- At every depth, the observed value of `p_local` equals
-  `&local_int`.
-- The `dump_frame()` frames do not accumulate during recursion.
-- Entry and exit calls to `dump_frame()` at the same depth reuse
-  identical addresses for `local_int` and `local_buf`, despite
-  having separate variable lifetimes.
-- By contrast, `marker` remains the same live object throughout
-  each invocation of `walk_stack()`.
-- Local variables have automatic storage duration; string
-  literals have static storage duration.
-- No explicit heap allocation or invalid memory operations
-  were identified.
+Before `free(a)`:
 
-## 2. aliasing_example.c
+    STACK                 HEAP
+    a ──────┐
+            ├───────────► [0, 11, 22, 33, 44]
+    b ──────┘
 
-### Execution
+In my execution, both pointers printed `0x5fbe6b018420`, and both `a[2]` and `b[2]` evaluated to 22.
 
-The original `make aliasing_example` command failed because
-`-Werror` treated four use-after-free warnings as errors.
+After line 38 (`free(a)`):
 
-Compilation succeeded after removing `-Werror`, without
-modifying the source code:
+    STACK                 HEAP
+    a ──────┐
+            ├──── X       Allocation released
+    b ──────┘
 
-    gcc -Wall -Wextra -pedantic -std=gnu89 -g -o aliasing_example aliasing_example.c
-    ./aliasing_example
-
-### Memory map: allocation and initialisation
-
-After completion of the loop in `make_numbers(5)`:
-
-    STACK                         HEAP
-
-    main:
-      n = 5
-      a = NULL
-      b = NULL
-
-    make_numbers:
-      n = 5
-      i = 5
-      arr ---------------------> [0, 11, 22, 33, 44]
-
-The heap allocation survives the return of `make_numbers()`,
-while its local variables and parameter reach the end of
-their lifetimes.
-
-### Memory map: aliasing (line 34)
-
-    STACK (main)                  HEAP
-
-    a = 0x5fbe6b018420 --+
-                         +-----> [0, 11, 22, 33, 44]
-    b = 0x5fbe6b018420 --+
-    n = 5
-
-Both pointers reference the same allocation. The observed
-values of `a[2]` and `b[2]` are both 22.
-
-### Memory map: deallocation (line 38)
-
-    STACK (main)                  HEAP
-
-    a (dangling) --------+
-                         +--- X   Deallocated memory
-    b (dangling) --------+
-    n = 5
-
-Both pointer variables remain alive after the allocated
-array's lifetime ends. Neither is automatically set to NULL.
-
-### Compiler diagnostics and runtime observations
+Both pointer variables remain alive but become dangling pointers with indeterminate values. Neither is automatically set to `NULL`.
 
 | Line | Operation | Observed result |
 |---:|---|---|
-| 40 | Printing dangling pointer | 0x5fbe6b018420 |
-| 42 | Reading b[2] | -1055811372 |
-| 44 | Writing b[3] = 1234 | No immediate crash |
-| 45 | Reading b[3] | 1234 |
+| 40 | Print `b` | Former address |
+| 42 | Invalid read of `b[2]` | -1055811372 |
+| 44 | Invalid write to `b[3]` | — |
+| 45 | Invalid read of `b[3]` | 1234 |
 
-### Findings
+Evaluating the dangling pointer on line 40 and accessing the freed allocation on lines 42, 44 and 45 constitute undefined behaviour.
 
-- There is one heap allocation with two pointer aliases and
-  a single deallocation.
-- Following deallocation, both pointer values become
-  indeterminate, accounting for the compiler warning even
-  when printing b on line 40.
-- The post-deallocation operations exhibit undefined
-  behaviour, despite the program completing without crashing.
-- Heap deallocation is demonstrated; subsequent reuse of
-  the freed allocation is not established.
+### AI critique
 
-## 3. Critical evaluation of AI-generated analysis
+Claude stated that the freed block and dangling pointers "no longer matter, because the process is ending." This is misleading: successful termination does not undo earlier undefined behaviour.
 
-### Incorrect stack memory map
+## 3. AI Usage
 
-Duck.ai's initial analysis of `stack_example.c` contained
-the following memory map structure (abbreviated):
+- ChatGPT (GPT-6.2): Code walkthrough, memory mapping, runtime interpretation, analytical and editorial support.
+- Duck.ai (GPT-6 Luna and Claude Haiku 5.5): Memory maps and independent explanations.
 
-    main
-    W0: marker = 0
-    W1: marker = 10
-        D1: local_int = 101
-    W2: marker = 20
-        D2: local_int = 102
-
-W represents `walk_stack()` and D represents `dump_frame()`.
-
-The diagram misleadingly represents D1 and D2 as coexisting,
-contradicting the accompanying textual explanation of
-their lifetimes.
-
-Corrected map during `dump_frame("enter", 2)`:
-
-    main
-    W0: marker = 0
-    W1: marker = 10
-    W2: marker = 20
-    D2: local_int = 102
-
-Lines 22–26 establish that `dump_frame()` returns before
-the next recursive call to `walk_stack()`. Therefore,
-D1 is no longer active when D2 is created.
-
-### Aliasing analysis
-
-Duck.ai's analysis was substantially consistent with the
-source code and observed results. However, its
-post-deallocation map depicted both pointers as containing
-the original allocation address, despite correctly
-identifying their values as indeterminate in the
-accompanying explanation.
-
-The revised map identifies both pointers as dangling,
-without assigning them determinate values.
-
-## 4. AI usage documentation
-
-Date: 2 December 2026
-
-| AI tool | Model | Contribution |
-|---|---|---|
-| ChatGPT | GPT-6.2 | Code walkthrough, memory mapping, interpretation of runtime output, and analytical and editorial support |
-| Duck.ai | 6 Luna (displayed name) | Independent source-code analysis and memory maps |
-
-AI-generated analyses were reviewed against the source code,
-compiler diagnostics and observed execution.
-
+Claude was provided with the source code but not my runtime output. AI explanations were checked against source code, runtime output and object lifetimes.
