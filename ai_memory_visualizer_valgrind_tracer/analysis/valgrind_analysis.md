@@ -1,32 +1,32 @@
 # Valgrind Analysis – Task 1
 
-Both programs were analysed using Valgrind 3.26.0 with `--leak-check=full`. The source code was not modified.
+The two programs demonstrate distinct forms of memory misuse: a memory leak in `heap_example.c` and use-after-free in `aliasing_example.c`. Both were analysed using Valgrind 3.26.0 with `--leak-check=full`.
 
-## 1. Heap Example (`heap_example.c`)
+## 1. Heap Example – Memory Leak
 
-Valgrind reported 5 allocations, 4 frees and 1,066 bytes allocated in total, with 6 bytes definitely lost in one block.
+**Valgrind findings:** 5 allocations, 4 frees and 1,066 bytes allocated in total, with 6 bytes definitely lost in one block.
 
 The allocation stack trace identifies `person_new()` at line 21, called from `main()` at line 51. The leaked allocation contains `"Alice"` (five characters plus the null terminator).
 
-Both allocations associated with `"Bob"` are correctly freed on lines 66–67. However, `person_free_partial(alice)` frees only the structure associated with `"Alice"` (line 41), leaving its separately allocated name buffer unreachable.
+Both allocations associated with `"Bob"` are correctly freed on lines 66–67. However, `person_free_partial(alice)` frees only the structure associated with `"Alice"` (line 41). This removes access to its separately allocated name buffer, which remains allocated but unreachable.
 
 **Classification:** Memory leak due to lost ownership.
 
-## 2. Aliasing Example (`aliasing_example.c`)
+## 2. Aliasing Example – Use-after-free
 
-Valgrind reported 2 allocations, 2 frees, no memory leaks and three invalid memory accesses.
+**Valgrind findings:** 2 allocations, 2 frees, no memory leaks and three invalid memory accesses.
 
-As established in my Task 0 memory maps, line 34 (`b = a`) creates two pointers to the same 20-byte heap allocation, created on line 12. Line 38 (`free(a)`) releases this shared allocation.
+As demonstrated in the Task 0 memory maps, line 34 (`b = a`) establishes two pointers to the same 20-byte heap allocation. Line 38 (`free(a)`) ends the allocation's lifetime, making both pointers dangling.
 
 | Line | Valgrind diagnostic | Cause |
 |---:|---|---|
-| 42 | Invalid read (4 bytes) | Reading `b[2]` at offset 8 |
-| 44 | Invalid write (4 bytes) | Writing to `b[3]` at offset 12 |
-| 45 | Invalid read (4 bytes) | Reading `b[3]` at offset 12 |
+| 42 | Invalid read (4 bytes) | Reading `b[2]` at offset 8 after deallocation |
+| 44 | Invalid write (4 bytes) | Writing to `b[3]` at offset 12 after deallocation |
+| 45 | Invalid read (4 bytes) | Reading `b[3]` at offset 12 after deallocation |
 
 **Classification:** Use-after-free.
 
-Although both `a` and `b` become dangling pointers, Valgrind reports no error involving `a` because it is not subsequently used.
+Although both pointers become dangling, only `b` is subsequently used.
 
 In my normal execution, reading `b[2]` produced -1055811372; under Valgrind, it produced 22. Both accesses constitute undefined behaviour.
 
